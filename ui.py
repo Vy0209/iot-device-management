@@ -1,3 +1,4 @@
+import copy
 import json
 import tkinter as tk
 from tkinter import ttk
@@ -18,6 +19,8 @@ class AppUI:
         self.selected_option = tk.IntVar(value=0)
         self.ws_url_var = tk.StringVar(value="ws://localhost:8765/ws")
         self.http_url_var = tk.StringVar(value="http://localhost:8765")
+        self.device_id_var = tk.StringVar(value="")
+        self.device_token_var = tk.StringVar(value="")
 
         self.request_text = None
         self.log_text = None
@@ -62,7 +65,8 @@ class AppUI:
     def _build_default_commands_section(self) -> None:
         frame = ttk.LabelFrame(self.root, text="Default commands")
         frame.grid(row=1, column=0, sticky="ew", padx=12, pady=6)
-        frame.columnconfigure((0, 1, 2, 3, 4), weight=1)
+        if DEFAULT_COMMANDS:
+            frame.columnconfigure(tuple(range(len(DEFAULT_COMMANDS))), weight=1)
 
         for index, command in enumerate(DEFAULT_COMMANDS, start=1):
             checkbox = ttk.Checkbutton(
@@ -85,6 +89,12 @@ class AppUI:
 
         ttk.Label(frame, text="HTTP Base URL:").grid(row=1, column=0, sticky="w", padx=8, pady=6)
         ttk.Entry(frame, textvariable=self.http_url_var).grid(row=1, column=1, sticky="ew", padx=8, pady=6)
+
+        ttk.Label(frame, text="Device ID (optional):").grid(row=2, column=0, sticky="w", padx=8, pady=6)
+        ttk.Entry(frame, textvariable=self.device_id_var).grid(row=2, column=1, sticky="ew", padx=8, pady=6)
+
+        ttk.Label(frame, text="Auth token (optional):").grid(row=3, column=0, sticky="w", padx=8, pady=6)
+        ttk.Entry(frame, textvariable=self.device_token_var).grid(row=3, column=1, sticky="ew", padx=8, pady=6)
 
     def _build_request_section(self) -> None:
         frame = ttk.LabelFrame(self.root, text="Command / Request")
@@ -162,6 +172,35 @@ class AppUI:
 
     def _handle_ws_status_change(self, connected: bool) -> None:
         self.ws_connected = connected
+        if connected:
+            self.root.after(0, self._auto_send_handshake)
+
+    def _get_handshake_payload(self):
+        for command in DEFAULT_COMMANDS:
+            if command.get("name") == "Handshake":
+                payload = copy.deepcopy(command.get("payload", {}))
+                if not isinstance(payload, dict):
+                    self.logger.log("Handshake payload must be a JSON object.")
+                    return None
+                device_id = self.device_id_var.get().strip()
+                if device_id:
+                    payload["device_id"] = device_id
+                token = self.device_token_var.get().strip()
+                if token:
+                    payload["token"] = token
+                return payload
+        self.logger.log("Handshake command not found in defaults.")
+        return None
+
+    def _auto_send_handshake(self) -> None:
+        payload = self._get_handshake_payload()
+        if payload is None:
+            return
+        if not self.ws_connected:
+            self.logger.log("Skipping handshake auto-send: WebSocket not connected.")
+            return
+        self.logger.log("Auto-sending handshake command.")
+        self.ws_manager.send_json(payload)
 
     def connect(self) -> None:
         self.ws_manager.connect(self.ws_url_var.get().strip())
@@ -173,11 +212,17 @@ class AppUI:
         payload = self._parse_request_json()
         if payload is None:
             return
+        if not isinstance(payload, dict):
+            self.logger.log("WebSocket payload must be a JSON object.")
+            return
         self.ws_manager.send_json(payload)
 
     def send_http(self) -> None:
         request_data = self._parse_request_json()
         if request_data is None:
+            return
+        if not isinstance(request_data, dict):
+            self.logger.log("HTTP request must be a JSON object.")
             return
         self.http_client.send_request(
             base_url=self.http_url_var.get().strip(),
