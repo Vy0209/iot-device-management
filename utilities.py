@@ -3,6 +3,12 @@ from datetime import datetime
 
 DEFAULT_COMMANDS = [
     {
+        "name": "Handshake",
+        "payload": {
+            "action": "handshake",
+        },
+    },
+    {
         "name": "Ping",
         "payload": {
             "action": "ping",
